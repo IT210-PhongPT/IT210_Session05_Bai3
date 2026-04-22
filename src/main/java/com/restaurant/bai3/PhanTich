@@ -1,0 +1,188 @@
+# BÀI 3 – PHÂN TÍCH THIẾT KẾ LUỒNG DỮ LIỆU MODULE CẬP NHẬT THỰC ĐƠN
+
+**Package:** `com.restaurant.bai3`
+**Endpoints:** `GET /bai3/dishes` · `GET /bai3/edit/{id}` · `POST /bai3/edit/{id}`
+
+---
+
+## 1. Tổng quan kiến trúc Module Bài 3
+
+Bài 3 mở rộng Bài 2 theo hướng cho phép quản lý chỉnh sửa thông tin món ăn. Module bổ sung ba endpoint mới và một View mới (`edit-dish.html`), đồng thời sửa lại View danh sách để có nút "Chỉnh sửa".
+
+Các lớp mới được đặt riêng trong package `com.restaurant.bai3`:
+- **Model:** tái sử dụng `com.restaurant.bai2.model.Dish` (không cần tạo lại)
+- **Service:** `AdminDishService` – quản lý dữ liệu in-memory có hỗ trợ update
+- **Controller:** `AdminDishController` – xử lý 3 endpoint của module
+
+---
+
+## 2. Luồng dữ liệu chi tiết (Data Flow)
+
+### 2.1 Luồng GET /bai3/dishes – Danh sách + nút Chỉnh sửa
+
+```
+Browser → GET /bai3/dishes
+        → AdminDishController.listDishes()
+        → adminDishService.getAll() → List<Dish>
+        → model.addAttribute("dishes", list)
+        → return "bai3/dish-list"
+        → Thymeleaf render dish-list.html (bai3)
+        → HTML có cột "Hành động" với link @{/bai3/edit/{id}}
+        → Browser hiển thị
+```
+
+Nút Chỉnh sửa được tạo bằng biểu thức Link URL Expression:
+```html
+<a th:href="@{/bai3/edit/{id}(id=${dish.id})}">Chỉnh sửa</a>
+```
+
+### 2.2 Luồng GET /bai3/edit/{id} – Mở form chỉnh sửa
+
+```
+Browser → GET /bai3/edit/3
+        → AdminDishController.showEditForm(@PathVariable Long id, Model)
+        → adminDishService.findById(3L)
+            ├── Tìm thấy → trả về Optional<Dish> có giá trị
+            │   → model.addAttribute("dish", foundDish)
+            │   → return "bai3/edit-dish"
+            │   → Thymeleaf dùng th:object + th:field đổ dữ liệu vào form
+            │   → Browser hiển thị form đã được pre-fill
+            │
+            └── Không tìm thấy → Optional rỗng
+                → model.addAttribute("errorMsg", "Không tìm thấy món ăn yêu cầu!")
+                → redirect: /bai3/dishes  (hoặc forward về danh sách kèm error)
+                → Browser hiển thị danh sách + thông báo lỗi
+```
+
+**Bẫy dữ liệu:** Khi người dùng cố tình sửa ID trên URL (ví dụ `/bai3/edit/999`), Controller gọi `findById` và kiểm tra `Optional.isEmpty()`. Nếu rỗng, dùng `RedirectAttributes` để flash message rồi `redirect:/bai3/dishes`. View danh sách kiểm tra `th:if="${errorMsg}"` để hiển thị banner cảnh báo.
+
+### 2.3 Luồng POST /bai3/edit/{id} – Lưu thay đổi
+
+```
+Browser → POST /bai3/edit/3  (submit form)
+        → AdminDishController.processEdit(@PathVariable Long id,
+                                          @ModelAttribute Dish dish,
+                                          RedirectAttributes ra)
+        → adminDishService.update(id, dish)
+            ├── Tìm thấy → cập nhật name, price, isAvailable
+            │   → ra.addFlashAttribute("successMsg", "Cập nhật thành công!")
+            │   → redirect:/bai3/dishes
+            │
+            └── Không tìm thấy → id bị giả mạo
+                → ra.addFlashAttribute("errorMsg", "Không tìm thấy món ăn!")
+                → redirect:/bai3/dishes
+```
+
+---
+
+## 3. Các biểu thức Thymeleaf sử dụng trong Bài 3
+
+### 3.1 Link URL Expression – @{...}
+
+Dùng để tạo đường dẫn động chứa ID món ăn trong View danh sách:
+
+```html
+<!-- Cú pháp tham số hóa (path variable) -->
+<a th:href="@{/bai3/edit/{id}(id=${dish.id})}">Chỉnh sửa</a>
+```
+
+Thymeleaf tự động thay `{id}` bằng giá trị `dish.id`, sinh ra href như `/bai3/edit/3`. Đây là cách **đúng và an toàn** hơn việc nối chuỗi `@{'/bai3/edit/' + dish.id}` vì Thymeleaf sẽ URL-encode các ký tự đặc biệt nếu có.
+
+Biểu thức substitution literal cũng được chấp nhận:
+```html
+<a th:href="@{|/bai3/edit/${dish.id}|}">Chỉnh sửa</a>
+```
+
+### 3.2 th:object – Command Object binding
+
+Đặt tại thẻ `<form>` để khai báo đối tượng sẽ được bind vào form:
+
+```html
+<form th:action="@{/bai3/edit/{id}(id=${dish.id})}"
+      th:object="${dish}"
+      method="post">
+```
+
+Khi Thymeleaf xử lý form này, `th:object="${dish}"` thiết lập "command object" là đối tượng `Dish` được truyền từ Controller vào Model. Từ đây về sau, tất cả `th:field` bên trong form có thể tham chiếu trực tiếp các trường của đối tượng mà không cần prefix `dish.`.
+
+### 3.3 th:field – Binding hai chiều Field ↔ Input
+
+```html
+<input type="text" th:field="*{name}" />
+<input type="number" th:field="*{price}" />
+<input type="checkbox" th:field="*{available}" />
+```
+
+Cú pháp `*{...}` (Selection Variable Expression) hoạt động trong ngữ cảnh của `th:object`. Một biểu thức `th:field="*{name}"` thực hiện hai việc cùng lúc:
+
+1. **Đổ dữ liệu cũ vào form (Data Binding – GET):** Thymeleaf đọc `dish.getName()` và đặt giá trị vào thuộc tính `value` của thẻ input. Đây là lý do form tự động hiển thị thông tin hiện tại của món ăn.
+
+2. **Tạo name/id chuẩn cho submit (POST):** Thymeleaf tự động sinh `id="name"` và `name="name"` cho thẻ input, đảm bảo dữ liệu được map đúng vào field khi Spring MVC xử lý `@ModelAttribute`.
+
+So sánh: nếu dùng `th:value` thay cho `th:field`, chỉ được chiều 1 (đổ dữ liệu) mà không có chiều 2 (tên field chuẩn) → Controller sẽ không nhận được dữ liệu từ form đúng cách.
+
+### 3.4 Flash Attributes – Thông báo qua Redirect
+
+```java
+// Controller
+ra.addFlashAttribute("errorMsg", "Không tìm thấy món ăn yêu cầu!");
+return "redirect:/bai3/dishes";
+```
+
+```html
+<!-- View -->
+<div th:if="${errorMsg}" th:text="${errorMsg}"></div>
+<div th:if="${successMsg}" th:text="${successMsg}"></div>
+```
+
+Flash attributes được Spring lưu tạm vào session, tự động chuyển sang Model của request tiếp theo (sau redirect) rồi bị xóa. Đây là cơ chế chuẩn để hiển thị thông báo sau khi redirect (Post/Redirect/Get pattern).
+
+---
+
+## 4. Xử lý bẫy dữ liệu (ID không tồn tại)
+
+Kịch bản: người dùng thay URL thành `/bai3/edit/999` trong khi ID 999 không tồn tại.
+
+**Luồng xử lý:**
+1. `@PathVariable Long id` nhận giá trị `999L`
+2. `adminDishService.findById(999L)` trả về `Optional.empty()`
+3. Controller kiểm tra `optional.isEmpty()` → đúng
+4. Thêm flash attribute `errorMsg` vào `RedirectAttributes`
+5. `return "redirect:/bai3/dishes"` – không render trang trắng
+6. Browser nhận redirect 302, gửi request mới đến `/bai3/dishes`
+7. View danh sách kiểm tra `th:if="${errorMsg}"` → hiển thị banner đỏ cảnh báo
+
+**Tại sao không dùng `model.addAttribute` trực tiếp?**
+Sau `redirect:`, một request HTTP mới được tạo ra. Model của request cũ biến mất. `RedirectAttributes.addFlashAttribute()` lưu dữ liệu vào Flash Scope (session tạm thời), đảm bảo thông báo tồn tại qua một lần redirect rồi tự dọn.
+
+---
+
+## 5. Cấu trúc thư mục dự án Bài 3
+
+```
+src/main/
+├── java/com/restaurant/bai3/
+│   ├── controller/
+│   │   └── AdminDishController.java   ← Controller mới (bai3)
+│   └── service/
+│       └── AdminDishService.java      ← Service mới hỗ trợ update
+│
+└── webapp/WEB-INF/templates/
+    ├── bai2/
+    │   └── dish-list.html             ← Sửa: thêm cột Hành động
+    └── bai3/
+        ├── dish-list.html             ← Danh sách bai3 (có nút sửa + flash msg)
+        └── edit-dish.html             ← Form chỉnh sửa (th:object + th:field)
+```
+
+---
+
+## 6. Tóm tắt điểm then chốt
+
+| Vấn đề | Giải pháp |
+|--------|-----------|
+| Tạo URL động có ID | `@{/bai3/edit/{id}(id=${dish.id})}` |
+| Đổ dữ liệu cũ vào form | `th:object="${dish}"` + `th:field="*{field}"` |
+| ID không tồn tại | `Optional.isEmpty()` → `RedirectAttributes` → redirect |
+| Thông báo qua redirect | `ra.addFlashAttribute(key, value)` |
+| Nhận dữ liệu form POST | `@ModelAttribute Dish dish` trong Controller |
